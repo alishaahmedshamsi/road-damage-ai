@@ -11,6 +11,7 @@ on:
 permissions:
   id-token: write
   contents: read
+  packages: write
 
 env:
   AZURE_RG: road-damage-rg
@@ -49,53 +50,28 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Build and push the image
+      - name: Build and push the image (GitHub Container Registry, public)
         run: |
-          ACR=$(az acr list -g "$AZURE_RG" --query "[0].name" -o tsv)
-          IMAGE="$ACR.azurecr.io/road-damage-ai:v$VERSION"
-          az acr login -n "$ACR"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:v$VERSION"
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker build -t "$IMAGE" build/app
           docker push "$IMAGE"
           echo "IMAGE=$IMAGE" >> $GITHUB_ENV
-          echo "ACR=$ACR" >> $GITHUB_ENV
 
       - name: Roll out on Azure Container Apps
         env:
           GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
         run: |
-          # Express environments need the registry login in the same request as the image,
-          # so send one complete update (image, registry, secrets, port) to the Azure API.
-          APP_ID=$(az containerapp show -n "$AZURE_APP" -g "$AZURE_RG" --query id -o tsv)
-          export ACR_PASS=$(az acr credential show -n "$ACR" --query 'passwords[0].value' -o tsv)
-          python - <<'PY'
-          import json, os
-          acr = os.environ["ACR"] + ".azurecr.io"
-          body = {"properties": {
-              "configuration": {
-                  "activeRevisionsMode": "Single",
-                  "ingress": {"external": True, "targetPort": 7860, "transport": "auto"},
-                  "secrets": [{"name": "acr-pass", "value": os.environ["ACR_PASS"]},
-                              {"name": "gh-dispatch", "value": os.environ["GH_DISPATCH_TOKEN"]}],
-                  "registries": [{"server": acr, "username": os.environ["ACR"],
-                                  "passwordSecretRef": "acr-pass"}]},
-              "template": {
-                  "containers": [{"name": os.environ["AZURE_APP"], "image": os.environ["IMAGE"],
-                                  "resources": {"cpu": 1.0, "memory": "2Gi"},
-                                  "env": [{"name": "GH_DISPATCH_TOKEN", "secretRef": "gh-dispatch"},
-                                          {"name": "GITHUB_REPO", "value": os.environ["GITHUB_REPOSITORY"]}]}],
-                  "scale": {"minReplicas": 1, "maxReplicas": 1}}}}
-          json.dump(body, open("/tmp/app.json", "w"))
-          PY
-          az rest --method patch --url "https://management.azure.com$APP_ID?api-version=2024-03-01" \
-            --body @/tmp/app.json -o none
-          rm -f /tmp/app.json
-          for i in $(seq 1 30); do
-            STATE=$(az containerapp show -n "$AZURE_APP" -g "$AZURE_RG" --query properties.provisioningState -o tsv)
-            echo "provisioning: $STATE"
-            [ "$STATE" = "Succeeded" ] && break
-            [ "$STATE" = "Failed" ] && { az containerapp revision list -n "$AZURE_APP" -g "$AZURE_RG" -o table; exit 1; }
-            sleep 10
-          done
+          # The image is public on ghcr.io, so Azure pulls it without any registry login
+          # (private-registry pulls are not supported on this Azure environment type).
+          az containerapp secret set -n "$AZURE_APP" -g "$AZURE_RG" \
+            --secrets gh-dispatch="$GH_DISPATCH_TOKEN" -o none
+          az containerapp update -n "$AZURE_APP" -g "$AZURE_RG" --image "$IMAGE" \
+            --set-env-vars GH_DISPATCH_TOKEN=secretref:gh-dispatch GITHUB_REPO=${{ github.repository }} \
+            -o none
+          sleep 30
+          az containerapp revision list -n "$AZURE_APP" -g "$AZURE_RG" \
+            --query "[].{name:name,health:properties.healthState,state:properties.runningState,error:properties.provisioningError}" -o table
           FQDN=$(az containerapp show -n "$AZURE_APP" -g "$AZURE_RG" \
             --query properties.configuration.ingress.fqdn -o tsv)
           echo "URL=https://$FQDN" >> $GITHUB_ENV

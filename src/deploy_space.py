@@ -46,7 +46,7 @@ def deploy(space: str, folder: Path, message: str) -> str:
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--space", required=True)
+    p.add_argument("--space", help="Hugging Face Space (only for the old HF deploy)")
     p.add_argument("--build", default="build/space")
     p.add_argument("--message", default="Deploy champion model")
     p.add_argument("--dry-run", action="store_true")

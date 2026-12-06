@@ -33,5 +33,5 @@ jobs:
           echo "India photos: $(find build -name 'India_*.jpg' | wc -l)  Japan photos: $(find build -name 'Japan_*.jpg' | wc -l)"
       - name: Send them to the live app
         env:
-          HF_SPACE: ${{ vars.HF_SPACE }}
+          APP_URL: ${{ vars.APP_URL }}
         run: python -m src.send_traffic --source "${{ inputs.source }}" --count "${{ inputs.count }}" --images build

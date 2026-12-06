@@ -1,18 +1,25 @@
 name: Deploy champion model
 
-# Loop C: package the current champion model into the app image and deploy it to
-# Hugging Face Spaces, then smoke-test the live app. Called by "Train, gate and
-# deploy" after a promotion, or run by hand to redeploy.
+# Loop C: package the current champion model into the app image, push it to
+# Azure Container Registry, roll it out on Azure Container Apps, then smoke-test
+# the live app. Called by "Train, gate and deploy" after a promotion, or run by
+# hand to redeploy. Azure login uses GitHub OIDC (no password stored anywhere).
 on:
   workflow_call:
   workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AZURE_RG: road-damage-rg
+  AZURE_APP: road-damage-ai
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    env:
-      HF_SPACE: ${{ vars.HF_SPACE }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,26 +28,52 @@ jobs:
           cache: pip
 
       - name: Install tools
-        run: pip install "mlflow>=2.16,<3" databricks-sdk huggingface_hub pandas pillow
+        run: pip install "mlflow>=2.16,<3" databricks-sdk pandas pillow
 
       - name: Fetch champion model from the registry
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
-        run: python -m src.registry fetch-champion --out app/model
+        run: |
+          python -m src.registry fetch-champion --out app/model
+          VERSION=$(python -c "import json;print(json.load(open('app/model/model_info.json'))['version'])")
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
 
-      - name: Deploy to Hugging Face Spaces
+      - name: Package the app with the champion model
+        run: python -m src.deploy_space --dry-run --build build/app
+
+      - name: Log in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build and push the image
+        run: |
+          ACR=$(az acr list -g "$AZURE_RG" --query "[0].name" -o tsv)
+          IMAGE="$ACR.azurecr.io/road-damage-ai:v$VERSION"
+          az acr login -n "$ACR"
+          docker build -t "$IMAGE" build/app
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> $GITHUB_ENV
+
+      - name: Roll out on Azure Container Apps
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
         run: |
-          VERSION=$(python -c "import json;print(json.load(open('app/model/model_info.json'))['version'])")
-          python -m src.deploy_space --space "$HF_SPACE" --message "Deploy champion model v$VERSION"
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          az containerapp secret set -n "$AZURE_APP" -g "$AZURE_RG" \
+            --secrets gh-dispatch="$GH_DISPATCH_TOKEN" -o none
+          az containerapp update -n "$AZURE_APP" -g "$AZURE_RG" --image "$IMAGE" \
+            --revision-suffix "model-v$VERSION-${GITHUB_RUN_ID}" \
+            --set-env-vars GH_DISPATCH_TOKEN=secretref:gh-dispatch GITHUB_REPO=${{ github.repository }} \
+            -o none
+          FQDN=$(az containerapp show -n "$AZURE_APP" -g "$AZURE_RG" \
+            --query properties.configuration.ingress.fqdn -o tsv)
+          echo "URL=https://$FQDN" >> $GITHUB_ENV
 
       - name: Smoke test the live app
         run: |
-          URL="https://$(echo "$HF_SPACE" | tr '/' '-' | tr '[:upper:]' '[:lower:]').hf.space"
           echo "Waiting for $URL to serve model v$VERSION ..."
           for i in $(seq 1 60); do
             BODY=$(curl -s --max-time 10 "$URL/health" || true)

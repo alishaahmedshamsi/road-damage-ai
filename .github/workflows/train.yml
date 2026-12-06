@@ -101,5 +101,8 @@ jobs:
   deploy:
     needs: train
     if: needs.train.outputs.promote == 'true'
+    permissions:
+      id-token: write
+      contents: read
     uses: ./.github/workflows/deploy.yml
     secrets: inherit

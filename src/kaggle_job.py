@@ -43,6 +43,8 @@ def build(mode: str, epochs: int, models: list[str], out: Path, git_sha: str) ->
         "kernel_type": "script",
         "is_private": True,
         "enable_gpu": True,
+        # single T4: same GPU family as the default "T4 x2" but a separate, usually shorter queue
+        "machine_shape": os.getenv("KAGGLE_MACHINE", "NvidiaTeslaT4"),
         "enable_tpu": False,
         "enable_internet": True,
         "dataset_sources": [DATASET],

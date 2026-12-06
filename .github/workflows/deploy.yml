@@ -64,9 +64,12 @@ jobs:
         run: |
           # The image is public on ghcr.io, so Azure pulls it without any registry login
           # (private-registry pulls are not supported on this Azure environment type).
+          # 1) switch to the new image first (any other change would restart the old image)
+          az containerapp update -n "$AZURE_APP" -g "$AZURE_RG" --image "$IMAGE" -o none
+          # 2) then give the app the token it uses to trigger retraining on drift
           az containerapp secret set -n "$AZURE_APP" -g "$AZURE_RG" \
             --secrets gh-dispatch="$GH_DISPATCH_TOKEN" -o none
-          az containerapp update -n "$AZURE_APP" -g "$AZURE_RG" --image "$IMAGE" \
+          az containerapp update -n "$AZURE_APP" -g "$AZURE_RG" \
             --set-env-vars GH_DISPATCH_TOKEN=secretref:gh-dispatch GITHUB_REPO=${{ github.repository }} \
             -o none
           sleep 30

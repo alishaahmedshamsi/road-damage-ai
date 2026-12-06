@@ -26,9 +26,11 @@ jobs:
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
         run: |
-          FILE=$([ "${{ inputs.source }}" = "india" ] && echo v2.zip || echo holdout.zip)
-          kaggle datasets download alishashamsi/road-damage-data -f "$FILE" -p build --unzip || \
-            (kaggle datasets download alishashamsi/road-damage-data -f "$FILE" -p build && cd build && unzip -q -o "*.zip")
+          kaggle datasets download alishashamsi/road-damage-data -p build --unzip
+          # Kaggle stores the sets unzipped; unzip any inner archives just in case
+          find build -name "*.zip" -exec unzip -q -o {} -d build \; || true
+          # India photos come from v2 (drift data), Japan photos from the holdout set
+          echo "India photos: $(find build -name 'India_*.jpg' | wc -l)  Japan photos: $(find build -name 'Japan_*.jpg' | wc -l)"
       - name: Send them to the live app
         env:
           HF_SPACE: ${{ vars.HF_SPACE }}

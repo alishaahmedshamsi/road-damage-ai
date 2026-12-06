@@ -34,7 +34,7 @@ road images, four classes: longitudinal crack, transverse crack, alligator crack
 
 | Set | Purpose |
 |---|---|
-| `holdout` | Fixed test set (8% of Japan and of India images). Never changes. Every model version is scored on it. |
+| `holdout` | Fixed test set, 1,186 images (8% of Japan and of India images). Never changes. Every model version is scored on it. |
 | `v1` | 4,000 Japan road images. Trains the first Production model. |
 | `v2` | 1,500 India road images, plus our own Karachi photos later. Arrives as "new data": South Asian roads differ from Japanese ones, so confidence drops, drift is detected and retraining starts. |
 
@@ -50,27 +50,61 @@ See `src/severity.py`.
 - Severity = sum of weight x size x confidence, capped at 10 (Low, Medium, High)
 - Priority = severity x road weight (highway 2, main road 1.5, street 1)
 
+## Level 2 MLOps: how the loops run
+
+```
+                ┌──────────── Loop A: CI (every push) ────────────┐
+ code push ──►  │ lint → unit tests (data, severity, gate, drift) │
+                └─────────────────────────────────────────────────┘
+
+ drift signal (app)  ─┐
+ manual run           ┼─► Train, gate and deploy  (.github/workflows/train.yml)
+                      │     1. unit tests
+                      │     2. build Kaggle job → push → Kaggle GPU trains YOLOv8n / YOLOv8s
+                      │     3. download weights + metrics (holdout: all / Japan / India)
+                      │     4. log runs to MLflow (Databricks), register model version
+                      │     5. GATE: better holdout mAP50 than champion AND fast on CPU?
+                      │          yes → alias "champion" → Deploy   no → rejected, old model stays
+                      ▼
+                 Deploy champion (.github/workflows/deploy.yml)
+                      fetch champion → build Docker app → Hugging Face Space → smoke test /health
+
+ Live app (Hugging Face Space): /predict, dashboard, monitoring
+      every prediction logged → recent confidence < 80% of baseline → repository_dispatch
+      "drift-detected" → Train, gate and deploy (mode retrain: Japan + India roads)
+```
+
 ## Tech stack
 
 | Need | Tool |
 |---|---|
-| Code and automation | GitHub, GitHub Actions |
-| Data versioning | Kaggle Datasets (versioned store, next to the GPU) + DVC hashes committed in Git |
-| Experiment tracking and model registry | MLflow on Databricks Free Edition |
-| GPU training | Kaggle notebooks, triggered through the Kaggle API |
-| Model | Ultralytics YOLO (v8n vs v8s) |
-| Serving | FastAPI, Streamlit, Docker, Hugging Face Spaces |
+| Code, CI/CD, orchestration | GitHub, GitHub Actions |
+| Data versioning | Kaggle Datasets (`road-damage-data`, zipped sets) + DVC md5 fingerprints in `data/` |
+| GPU training | Kaggle notebooks, pushed and polled by GitHub Actions (Kaggle API) |
+| Experiment tracking + model registry | MLflow on Databricks Free Edition (Unity Catalog, alias `champion`) |
+| Model | Ultralytics YOLOv8n vs YOLOv8s |
+| Serving | FastAPI + Gradio dashboard in one Docker container on Hugging Face Spaces |
+| Monitoring | Prediction log (SQLite): confidence, latency, errors, brightness, blur, priority |
 
 ## Project structure
 
 ```
 src/
-  split_data.py   create holdout, v1 and v2 sets
-  validate.py     data quality checks, fails the pipeline on bad data
-  severity.py     severity and repair priority scoring
-tests/            unit tests run by CI
-.github/workflows/
-  ci.yml          lint and test on every push
+  split_data.py     create holdout, v1 (Japan) and v2 (India) sets, no duplicates
+  validate.py       data quality checks, fails the pipeline on bad data
+  severity.py       severity and repair priority scoring
+  kaggle_job.py     build / wait for the Kaggle GPU training job
+  registry.py       MLflow logging, model registry, gate, fetch champion
+  gate.py           promotion rule
+  monitor.py        prediction log, drift check, monitoring summary
+  deploy_space.py   package app + champion model, deploy to Hugging Face
+  send_traffic.py   send real road photos to the live app (demo)
+pipelines/
+  prepare_data_kaggle.ipynb   data pipeline notebook (Kaggle)
+  train_kernel.py             training job template (Kaggle GPU)
+app/                FastAPI + dashboard, Dockerfile
+tests/              unit tests run by CI and before every training run
+.github/workflows/  ci.yml, train.yml, deploy.yml, simulate-traffic.yml
 ```
 
 ## Run locally
@@ -78,11 +112,16 @@ tests/            unit tests run by CI
 ```bash
 pip install -r requirements-dev.txt
 pytest -v
-
-# after downloading the dataset into data/raw
-python -m src.split_data --source data/raw --out data --seed 42
-python -m src.validate --data data/v1 --num-classes 4 --report reports/validation_v1.json
 ```
+
+## Demo script
+
+1. Actions → **Train, gate and deploy** → mode `initial`: first model trained on Japan roads, promoted, deployed.
+2. Open the app, upload a road photo: boxes, severity, priority, pin on the Karachi map.
+3. Actions → **Simulate traffic** → `japan`: confidence stays near baseline (Monitoring tab: OK).
+4. Actions → **Simulate traffic** → `india`: confidence drops → app detects drift → retraining starts by itself.
+5. Watch **Train, gate and deploy** run on its own: retrain on Japan + India, gate compares with the champion,
+   new version promoted and redeployed. Model tab shows the new version.
 
 ## Team
 

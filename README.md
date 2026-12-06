@@ -29,14 +29,17 @@ Kaggle data -> validate -> version (Kaggle Datasets + DVC hash) -> train on Kagg
 
 ## Data
 
-Source: MWPD + RDD2022 India/Japan dataset (Kaggle), four classes:
-longitudinal crack, transverse crack, alligator crack, pothole.
+Source: MWPD + RDD2022 India/Japan dataset (Kaggle, MIT licence), 15,164 YOLO-labelled
+road images, four classes: longitudinal crack, transverse crack, alligator crack, pothole.
 
 | Set | Purpose |
 |---|---|
-| `data/holdout` | Fixed test set. Never changes. Every model version is scored on it. |
-| `data/v1` | Clear weather images. Trains the first Production model. |
-| `data/v2` | Rain, fog and local Karachi photos. Arrives later as "new data" to trigger drift and retraining. |
+| `holdout` | Fixed test set (8% of Japan and of India images). Never changes. Every model version is scored on it. |
+| `v1` | 4,000 Japan road images. Trains the first Production model. |
+| `v2` | 1,500 India road images, plus our own Karachi photos later. Arrives as "new data": South Asian roads differ from Japanese ones, so confidence drops, drift is detected and retraining starts. |
+
+Versioned as a private Kaggle dataset (`road-damage-data`). The DVC hash of each set is
+committed under `data/` so every model can be traced to the exact data it saw.
 
 ## Severity and priority
 

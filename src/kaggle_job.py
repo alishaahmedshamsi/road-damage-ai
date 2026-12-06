@@ -43,8 +43,6 @@ def build(mode: str, epochs: int, models: list[str], out: Path, git_sha: str) ->
         "kernel_type": "script",
         "is_private": True,
         "enable_gpu": True,
-        # Kaggle accelerator: NvidiaTeslaT4 is "GPU T4 x2" (P100 is retired)
-        "machine_shape": os.getenv("KAGGLE_MACHINE", "NvidiaTeslaT4"),
         "enable_tpu": False,
         "enable_internet": True,
         "dataset_sources": [DATASET],
@@ -52,6 +50,10 @@ def build(mode: str, epochs: int, models: list[str], out: Path, git_sha: str) ->
         "kernel_sources": [],
         "model_sources": [],
     }
+    # Only pin an accelerator when asked: pushes with an explicit machine shape can sit in
+    # Kaggle's queue for hours, while enable_gpu alone starts quickly and still gets T4 x2.
+    if os.getenv("KAGGLE_MACHINE"):
+        meta["machine_shape"] = os.environ["KAGGLE_MACHINE"]
     (out / "kernel-metadata.json").write_text(json.dumps(meta, indent=2))
     return out
 

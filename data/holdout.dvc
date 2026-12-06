@@ -1,0 +1,6 @@
+outs:
+- md5: afcd3b460548e4843782ce3f371b4626.dir
+  size: 94952232
+  nfiles: 2425
+  hash: md5
+  path: holdout

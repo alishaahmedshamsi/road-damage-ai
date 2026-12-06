@@ -6,9 +6,9 @@
 
 How images reach v2 (pick one):
   --v2-regex   images whose file name matches a regular expression go to v2.
-               For MWPD + RDD India/Japan we send the multi-weather MWPD images
-               to v2 and keep the RDD dashcam images (India_*, Japan_*) in v1,
-               which gives a realistic drift scenario.
+               Our dataset is named Japan_* and India_*. We train v1 on Japan
+               roads and hold India roads back as v2: a real deployment shift,
+               since South Asian roads look very different from Japanese ones.
   --v2-keyword simple "file name contains this word" version of the above.
   (neither)    v2 is a random share of the data (--v2 fraction).
 
@@ -20,7 +20,7 @@ Each output set gets a YOLO data.yaml so it can be trained on directly.
 
 Usage:
     python -m src.split_data --source /kaggle/input/.../RDD_Combined --out data \
-        --seed 42 --holdout 0.08 --v2-regex "^(?!India_|Japan_)" --v1-max 4000
+        --seed 42 --holdout 0.08 --v2-regex "^India_" --v1-max 4000 --v2-max 1500
 """
 
 from __future__ import annotations
@@ -79,7 +79,8 @@ def is_v2(name: str, regex: str | None, keyword: str | None) -> bool:
 
 def split(source: Path, out: Path, seed: int = 42, holdout: float = 0.08, v2: float = 0.2,
           v2_regex: str | None = None, v2_keyword: str | None = None,
-          v1_max: int | None = None, classes: list[str] | None = None) -> dict[str, int]:
+          v1_max: int | None = None, classes: list[str] | None = None,
+          v2_max: int | None = None) -> dict[str, int]:
     classes = classes or DEFAULT_CLASSES
     pairs = find_pairs(source)
     if not pairs:
@@ -104,6 +105,8 @@ def split(source: Path, out: Path, seed: int = 42, holdout: float = 0.08, v2: fl
 
     if v1_max is not None:
         v1_set = v1_set[:v1_max]
+    if v2_max is not None:
+        v2_set = v2_set[:v2_max]
 
     n_val = max(1, int(len(v1_set) * 0.15))
     v1_val, v1_train = v1_set[:n_val], v1_set[n_val:]
@@ -126,7 +129,8 @@ def split(source: Path, out: Path, seed: int = 42, holdout: float = 0.08, v2: fl
               "v1_val": len(v1_val), "v2": len(v2_set)}
     (out / "split_summary.json").write_text(json.dumps(
         {"seed": seed, "holdout_share": holdout, "v2_regex": v2_regex,
-         "v2_keyword": v2_keyword, "v1_max": v1_max, "classes": classes, "counts": counts},
+         "v2_keyword": v2_keyword, "v1_max": v1_max, "v2_max": v2_max, "classes": classes,
+         "counts": counts},
         indent=2))
     return counts
 
@@ -141,9 +145,10 @@ def main() -> None:
     parser.add_argument("--v2-regex", default=None)
     parser.add_argument("--v2-keyword", default=None)
     parser.add_argument("--v1-max", type=int, default=None)
+    parser.add_argument("--v2-max", type=int, default=None)
     args = parser.parse_args()
     counts = split(Path(args.source), Path(args.out), args.seed, args.holdout, args.v2,
-                   args.v2_regex, args.v2_keyword, args.v1_max)
+                   args.v2_regex, args.v2_keyword, args.v1_max, v2_max=args.v2_max)
     for name, n in counts.items():
         print(f"{name}: {n} images")
 

@@ -31,8 +31,8 @@ concurrency:
 
 env:
   MODE: ${{ github.event.inputs.mode || 'retrain' }}
-  EPOCHS: ${{ github.event.inputs.epochs || '15' }}
-  MODELS: ${{ github.event.inputs.models || 'yolov8n' }}
+  EPOCHS: ${{ github.event.inputs.epochs || '25' }}
+  MODELS: ${{ github.event.inputs.models || 'yolov8s' }}
 
 jobs:
   train:

@@ -55,7 +55,7 @@ jobs:
           echo "${{ github.event.client_payload.reason || '' }}" >> $GITHUB_STEP_SUMMARY
 
       - name: Install tools
-        run: pip install "kaggle>=1.8" "mlflow>=2.16,<3" databricks-sdk pandas pillow -r requirements.txt
+        run: pip install "kaggle>=1.8" six "mlflow>=2.16,<3" databricks-sdk pandas pillow -r requirements.txt
 
       - name: Unit tests (pipeline code is tested before it runs)
         run: pip install pytest && pytest -q

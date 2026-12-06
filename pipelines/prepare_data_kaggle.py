@@ -4,6 +4,7 @@
 #
 # Before running:
 #   1. Add data: "MWPD+RDD_INDIA_JAPAN dataset" (badri467/mwpd-rdd-india-japan-dataset)
+#      v1 = Japan roads, v2 = India roads (deployment shift), holdout = both.
 #   2. Settings: Internet ON (needs a verified phone number). No GPU needed for this step.
 #
 # Output (in /kaggle/working):
@@ -41,20 +42,21 @@ for prefix, n in prefixes.most_common(15):
     print(f"  {prefix!r}: {n}")
 
 # %% 3. Decide which images are "new conditions" (v2)
-# RDD2022 dashcam images are named India_xxxxx / Japan_xxxxx. Everything else came
-# from MWPD (multi-weather potholes) and becomes v2, the drift data.
-rdd = sum(n for p, n in prefixes.items() if p in ("India", "Japan"))
-if rdd == 0:
-    raise SystemExit("No India_/Japan_ prefixes found. Look at the prefixes above and set V2_REGEX by hand.")
-V2_REGEX = r"^(?!India_|Japan_)"
-print(f"RDD images (v1 pool): {rdd}, MWPD images (v2 pool): {len(names) - rdd}")
+# Every image is named Japan_xxxxx or India_xxxxx. The first model learns on
+# Japan roads (v1). India roads are held back as v2: when the model meets South
+# Asian roads, confidence drops, drift is detected and retraining starts.
+japan, india = prefixes.get("Japan", 0), prefixes.get("India", 0)
+if japan == 0 or india == 0:
+    raise SystemExit("Expected Japan_ and India_ images. Check the prefixes above.")
+V2_REGEX = r"^India_"
+print(f"Japan images (v1 pool): {japan}, India images (v2 pool): {india}")
 
 # %% 4. Split into holdout / v1 / v2
 from src.split_data import split
 
 OUT = Path("/kaggle/working/road-damage-data")
 subprocess.run(["rm", "-rf", str(OUT)], check=True)
-counts = split(SOURCE, OUT, seed=42, holdout=0.08, v2_regex=V2_REGEX, v1_max=4000)
+counts = split(SOURCE, OUT, seed=42, holdout=0.08, v2_regex=V2_REGEX, v1_max=4000, v2_max=1500)
 print(counts)
 
 # %% 5. Validation: stop here if any set has bad data

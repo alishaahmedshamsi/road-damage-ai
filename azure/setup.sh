@@ -4,7 +4,7 @@
 # the container app, and a GitHub login identity (OIDC, no passwords).
 set -e
 RG=road-damage-rg
-LOC=${LOC:-eastus}
+LOC=${LOC:-centralindia}  # Azure for Students allows: centralindia, koreacentral, uaenorth, polandcentral, austriaeast
 APP=road-damage-ai
 ENVNAME=road-damage-env
 REPO=alishaahmedshamsi/road-damage-ai
@@ -25,6 +25,12 @@ az containerapp create -n $APP -g $RG --environment $ENVNAME \
   --cpu 1 --memory 2Gi --min-replicas 1 --max-replicas 1 \
   --registry-server $ACR.azurecr.io --registry-username $ACR --registry-password "$ACR_PASS" -o none
 
+# The app pulls images with its own managed identity (password pulls fail on this environment type)
+az containerapp identity assign -n $APP -g $RG --system-assigned -o none
+APP_PID=$(az containerapp show -n $APP -g $RG --query identity.principalId -o tsv)
+az role assignment create --assignee-object-id $APP_PID --assignee-principal-type ServicePrincipal \
+  --role AcrPull --scope $(az acr show -n $ACR --query id -o tsv) -o none
+
 # Identity GitHub Actions logs in as (federated, so no secret to copy)
 az identity create -n road-damage-github -g $RG -o none
 CLIENT_ID=$(az identity show -n road-damage-github -g $RG --query clientId -o tsv)
@@ -32,6 +38,11 @@ PRINCIPAL_ID=$(az identity show -n road-damage-github -g $RG --query principalId
 az identity federated-credential create -n github-main --identity-name road-damage-github -g $RG \
   --issuer https://token.actions.githubusercontent.com \
   --subject repo:$REPO:ref:refs/heads/main --audiences api://AzureADTokenExchange -o none
+# GitHub now also sends a subject with numeric owner and repo ids
+az identity federated-credential create -n github-main-ids --identity-name road-damage-github -g $RG \
+  --issuer https://token.actions.githubusercontent.com \
+  --subject "repo:alishaahmedshamsi@88204418/road-damage-ai@1485576846:ref:refs/heads/main" \
+  --audiences api://AzureADTokenExchange -o none
 RG_ID=$(az group show -n $RG --query id -o tsv)
 sleep 20
 az role assignment create --assignee-object-id $PRINCIPAL_ID --assignee-principal-type ServicePrincipal \

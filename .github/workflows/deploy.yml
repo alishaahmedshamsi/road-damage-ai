@@ -57,11 +57,15 @@ jobs:
           docker build -t "$IMAGE" build/app
           docker push "$IMAGE"
           echo "IMAGE=$IMAGE" >> $GITHUB_ENV
+          echo "ACR=$ACR" >> $GITHUB_ENV
 
       - name: Roll out on Azure Container Apps
         env:
           GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
         run: |
+          # let the app pull from our private registry
+          az containerapp registry set -n "$AZURE_APP" -g "$AZURE_RG" --server "$ACR.azurecr.io" \
+            --username "$ACR" --password "$(az acr credential show -n "$ACR" --query 'passwords[0].value' -o tsv)" -o none
           az containerapp secret set -n "$AZURE_APP" -g "$AZURE_RG" \
             --secrets gh-dispatch="$GH_DISPATCH_TOKEN" -o none
           az containerapp update -n "$AZURE_APP" -g "$AZURE_RG" --image "$IMAGE" \

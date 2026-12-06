@@ -33,8 +33,9 @@ env:
   MODE: ${{ github.event.inputs.mode || 'retrain' }}
   EPOCHS: ${{ github.event.inputs.epochs || '25' }}
   MODELS: ${{ github.event.inputs.models || 'yolov8s' }}
-  # Kaggle GPU type (repo variable KAGGLE_MACHINE). NvidiaTeslaT4 = T4 x2, Kaggle's free GPU.
-  KAGGLE_MACHINE: ${{ vars.KAGGLE_MACHINE || 'NvidiaTeslaT4' }}
+  # Optional Kaggle accelerator pin (repo variable KAGGLE_MACHINE). Empty = default GPU (T4 x2),
+  # which starts much faster than an explicitly pinned shape.
+  KAGGLE_MACHINE: ${{ vars.KAGGLE_MACHINE || '' }}
 
 jobs:
   train:

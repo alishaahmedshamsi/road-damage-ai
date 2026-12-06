@@ -147,7 +147,7 @@ def fetch_champion(out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     weights = mlflow.artifacts.download_artifacts(run_id=mv.run_id, artifact_path="weights/best.pt")
     shutil.copy2(weights, out / "best.pt")
-    info = {"version": mv.version, "model_name": MODEL_NAME, "run_id": mv.run_id,
+    info = {"version": int(mv.version), "model_name": MODEL_NAME, "run_id": mv.run_id,
             "architecture": metrics.get("architecture"), "mode": metrics.get("mode"),
             "holdout": metrics["holdout"], "cpu_latency_ms": metrics["cpu_latency_ms"],
             "baseline_confidence": metrics["baseline_confidence_japan"],

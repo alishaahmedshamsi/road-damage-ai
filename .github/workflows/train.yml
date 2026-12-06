@@ -20,6 +20,10 @@ on:
       models:
         description: "Architectures to compare"
         default: "yolov8n,yolov8s"
+      reuse_kaggle_output:
+        description: "Skip training and reuse the last finished Kaggle run (for fixing later steps)"
+        type: boolean
+        default: false
 
 concurrency:
   group: training
@@ -57,14 +61,17 @@ jobs:
         run: pip install pytest && pytest -q
 
       - name: Build Kaggle training job
+        if: ${{ github.event.inputs.reuse_kaggle_output != 'true' }}
         run: python -m src.kaggle_job build --mode "$MODE" --epochs "$EPOCHS" --models "$MODELS"
 
       - name: Start training on Kaggle GPU
+        if: ${{ github.event.inputs.reuse_kaggle_output != 'true' }}
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
         run: kaggle kernels push -p build/kernel
 
       - name: Wait for training
+        if: ${{ github.event.inputs.reuse_kaggle_output != 'true' }}
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
         run: sleep 60 && python -m src.kaggle_job wait --timeout-min 170

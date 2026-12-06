@@ -59,6 +59,18 @@ def test_same_seed_gives_same_holdout(tmp_path):
     assert a == b
 
 
+def test_duplicate_file_names_are_kept_once(tmp_path):
+    src = make_source(tmp_path / "src", [f"Japan_{i:03d}" for i in range(20)])
+    # same name in the other folder, like the real dataset
+    Image.new("RGB", (32, 32)).save(src / "images" / "val" / "Japan_000.jpg")
+    (src / "labels" / "val" / "Japan_000.txt").write_text("1 0.5 0.5 0.1 0.1\n")
+    out = tmp_path / "out"
+    counts = split(src, out, seed=0, holdout=0.2)
+    total = counts["holdout"] + counts["v1_train"] + counts["v1_val"] + counts["v2"]
+    assert total == 20
+    assert len(list(out.rglob("Japan_000.jpg"))) == 1
+
+
 def test_data_yaml_written(tmp_path):
     src = make_source(tmp_path / "src", [f"India_{i:03d}" for i in range(20)])
     out = tmp_path / "out"

@@ -3,6 +3,8 @@
 Production-ready road damage detection for Karachi roads, built with Level 2 MLOps.
 DevOps course project (Fall 2026), demo on 12 December 2026.
 
+**Live app:** https://road-damage-ai.orangecoast-7f56a641.centralindia.azurecontainerapps.io
+
 ## Problem
 
 Road repairs are prioritised by complaints, not data. This system detects road damage
@@ -25,7 +27,7 @@ Kaggle data -> validate -> version (Kaggle Datasets + DVC hash) -> train on Kagg
 |---|---|---|
 | CI | Every push or pull request | Lint, unit tests, API tests, Docker build |
 | CT (continuous training) | Drift alert, new data, or manual | Validate and version data, train on Kaggle, evaluate on the fixed holdout set, promote or reject |
-| CD | A model is promoted | Build image, deploy to Hugging Face Spaces, smoke test |
+| CD | A model is promoted | Build image, push to ghcr.io, roll out on Azure Container Apps by digest, smoke test |
 
 ## Data
 
@@ -67,9 +69,9 @@ See `src/severity.py`.
                       │          yes → alias "champion" → Deploy   no → rejected, old model stays
                       ▼
                  Deploy champion (.github/workflows/deploy.yml)
-                      fetch champion → build Docker app → Hugging Face Space → smoke test /health
+                      fetch champion → build Docker app → ghcr.io → Azure Container Apps → smoke test /health
 
- Live app (Hugging Face Space): /predict, dashboard, monitoring
+ Live app (Azure Container Apps, Central India): /predict, dashboard, monitoring
       every prediction logged → recent confidence < 80% of baseline → repository_dispatch
       "drift-detected" → Train, gate and deploy (mode retrain: Japan + India roads)
 ```
@@ -83,7 +85,7 @@ See `src/severity.py`.
 | GPU training | Kaggle notebooks, pushed and polled by GitHub Actions (Kaggle API) |
 | Experiment tracking + model registry | MLflow on Databricks Free Edition (Unity Catalog, alias `champion`) |
 | Model | Ultralytics YOLOv8n vs YOLOv8s |
-| Serving | FastAPI + Gradio dashboard in one Docker container on Hugging Face Spaces |
+| Serving | FastAPI + Gradio dashboard in one Docker container on Azure Container Apps (image on GitHub Container Registry) |
 | Monitoring | Prediction log (SQLite): confidence, latency, errors, brightness, blur, priority |
 
 ## Project structure
@@ -97,7 +99,7 @@ src/
   registry.py       MLflow logging, model registry, gate, fetch champion
   gate.py           promotion rule
   monitor.py        prediction log, drift check, monitoring summary
-  deploy_space.py   package app + champion model, deploy to Hugging Face
+  deploy_space.py   package app + champion model into a Docker build folder
   send_traffic.py   send real road photos to the live app (demo)
 pipelines/
   prepare_data_kaggle.ipynb   data pipeline notebook (Kaggle)

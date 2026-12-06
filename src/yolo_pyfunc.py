@@ -12,13 +12,23 @@ import mlflow.pyfunc
 
 class YoloModel(mlflow.pyfunc.PythonModel):
     def load_context(self, context):
-        from ultralytics import YOLO
+        # Only remember where the weights are. The YOLO library is loaded on the
+        # first prediction, so the model can be registered from a machine that
+        # does not have ultralytics installed (the GitHub runner).
+        self.weights = context.artifacts["weights"]
+        self.model = None
 
-        self.model = YOLO(context.artifacts["weights"])
+    def _ensure_model(self):
+        if self.model is None:
+            from ultralytics import YOLO
+
+            self.model = YOLO(self.weights)
 
     def predict(self, context, model_input, params=None):
         import pandas as pd
         from PIL import Image
+
+        self._ensure_model()
 
         out = []
         for b64 in model_input["image_b64"]:

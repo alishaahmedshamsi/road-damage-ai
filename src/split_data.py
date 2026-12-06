@@ -39,11 +39,20 @@ Pair = tuple[Path, "Path | None"]
 
 
 def find_pairs(source: Path) -> list[Pair]:
-    """Return (image, label) pairs. Label may be None for images with no damage."""
+    """Return (image, label) pairs. Label may be None for images with no damage.
+
+    The source dataset repeats some file names across its train/ and val/ folders.
+    We keep the first copy of each name only: otherwise copies overwrite each other
+    and the same photo could land in both training and holdout (data leakage).
+    """
     images_root = source / "images"
     labels_root = source / "labels"
     pairs = []
+    seen: set[str] = set()
     for img in sorted(p for p in images_root.rglob("*") if p.suffix.lower() in IMAGE_EXTS):
+        if img.name in seen:
+            continue
+        seen.add(img.name)
         rel = img.relative_to(images_root).with_suffix(".txt")
         lbl = labels_root / rel
         pairs.append((img, lbl if lbl.exists() else None))

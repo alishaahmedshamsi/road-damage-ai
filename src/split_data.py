@@ -4,27 +4,41 @@
     v1      : training data for the first Production model
     v2      : held back as "new incoming data" to trigger drift and retraining
 
-Pass --v2-keyword (for example "rain" or "fog") to send every image whose file
-name contains that word into v2. This makes the drift demo realistic: v1 is
-mostly clear weather, v2 brings conditions the model has not seen.
-Without a keyword, v2 is a random share of the data.
+How images reach v2 (pick one):
+  --v2-regex   images whose file name matches a regular expression go to v2.
+               For MWPD + RDD India/Japan we send the multi-weather MWPD images
+               to v2 and keep the RDD dashcam images (India_*, Japan_*) in v1,
+               which gives a realistic drift scenario.
+  --v2-keyword simple "file name contains this word" version of the above.
+  (neither)    v2 is a random share of the data (--v2 fraction).
+
+--v1-max limits how many images v1 gets, so training stays fast on a free GPU.
+The holdout set is drawn from both sources, so every model is judged on clear
+and bad-weather roads alike.
+
+Each output set gets a YOLO data.yaml so it can be trained on directly.
 
 Usage:
-    python -m src.split_data --source data/raw --out data --seed 42 \
-        --holdout 0.1 --v2 0.2 --v2-keyword rain
+    python -m src.split_data --source /kaggle/input/.../RDD_Combined --out data \
+        --seed 42 --holdout 0.08 --v2-regex "^(?!India_|Japan_)" --v1-max 4000
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import random
+import re
 import shutil
 from pathlib import Path
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp"}
+DEFAULT_CLASSES = ["longitudinal crack", "transverse crack", "alligator crack", "pothole"]
+
+Pair = tuple[Path, "Path | None"]
 
 
-def find_pairs(source: Path) -> list[tuple[Path, Path | None]]:
+def find_pairs(source: Path) -> list[Pair]:
     """Return (image, label) pairs. Label may be None for images with no damage."""
     images_root = source / "images"
     labels_root = source / "labels"
@@ -36,18 +50,37 @@ def find_pairs(source: Path) -> list[tuple[Path, Path | None]]:
     return pairs
 
 
-def copy_pair(img: Path, lbl: Path | None, dest: Path, split: str = "train") -> None:
+def copy_pair(img: Path, lbl: Path | None, dest: Path, split: str) -> None:
     (dest / "images" / split).mkdir(parents=True, exist_ok=True)
     (dest / "labels" / split).mkdir(parents=True, exist_ok=True)
     shutil.copy2(img, dest / "images" / split / img.name)
+    target = dest / "labels" / split / (img.stem + ".txt")
     if lbl is not None:
-        shutil.copy2(lbl, dest / "labels" / split / (img.stem + ".txt"))
+        shutil.copy2(lbl, target)
     else:
-        (dest / "labels" / split / (img.stem + ".txt")).touch()
+        target.touch()
 
 
-def split(source: Path, out: Path, seed: int, holdout: float, v2: float,
-          v2_keyword: str | None) -> dict[str, int]:
+def write_data_yaml(dest: Path, splits: dict[str, str], classes: list[str]) -> None:
+    lines = [f"path: {dest.resolve()}"]
+    lines += [f"{key}: images/{value}" for key, value in splits.items()]
+    lines.append(f"nc: {len(classes)}")
+    lines.append("names: [" + ", ".join(f"'{c}'" for c in classes) + "]")
+    (dest / "data.yaml").write_text("\n".join(lines) + "\n")
+
+
+def is_v2(name: str, regex: str | None, keyword: str | None) -> bool:
+    if regex:
+        return re.search(regex, name) is not None
+    if keyword:
+        return keyword.lower() in name.lower()
+    return False
+
+
+def split(source: Path, out: Path, seed: int = 42, holdout: float = 0.08, v2: float = 0.2,
+          v2_regex: str | None = None, v2_keyword: str | None = None,
+          v1_max: int | None = None, classes: list[str] | None = None) -> dict[str, int]:
+    classes = classes or DEFAULT_CLASSES
     pairs = find_pairs(source)
     if not pairs:
         raise FileNotFoundError(f"no images found under {source / 'images'}")
@@ -55,19 +88,23 @@ def split(source: Path, out: Path, seed: int, holdout: float, v2: float,
     rng = random.Random(seed)
     rng.shuffle(pairs)
 
-    n_holdout = int(len(pairs) * holdout)
-    holdout_set = pairs[:n_holdout]
-    rest = pairs[n_holdout:]
-
-    if v2_keyword:
-        kw = v2_keyword.lower()
-        v2_set = [p for p in rest if kw in p[0].name.lower()]
-        v1_set = [p for p in rest if kw not in p[0].name.lower()]
+    if v2_regex or v2_keyword:
+        group_v2 = [p for p in pairs if is_v2(p[0].name, v2_regex, v2_keyword)]
+        group_v1 = [p for p in pairs if not is_v2(p[0].name, v2_regex, v2_keyword)]
     else:
-        n_v2 = int(len(rest) * v2)
-        v2_set, v1_set = rest[:n_v2], rest[n_v2:]
+        n_v2 = int(len(pairs) * v2)
+        group_v2, group_v1 = pairs[:n_v2], pairs[n_v2:]
 
-    # v1 gets its own small validation split for training-time checks.
+    # Holdout takes the same share from each group, so it covers both conditions.
+    n_h1 = int(len(group_v1) * holdout)
+    n_h2 = int(len(group_v2) * holdout)
+    holdout_set = group_v1[:n_h1] + group_v2[:n_h2]
+    v1_set = group_v1[n_h1:]
+    v2_set = group_v2[n_h2:]
+
+    if v1_max is not None:
+        v1_set = v1_set[:v1_max]
+
     n_val = max(1, int(len(v1_set) * 0.15))
     v1_val, v1_train = v1_set[:n_val], v1_set[n_val:]
 
@@ -80,8 +117,18 @@ def split(source: Path, out: Path, seed: int, holdout: float, v2: float,
     for img, lbl in v2_set:
         copy_pair(img, lbl, out / "v2", "train")
 
-    return {"holdout": len(holdout_set), "v1_train": len(v1_train),
-            "v1_val": len(v1_val), "v2": len(v2_set)}
+    write_data_yaml(out / "v1", {"train": "train", "val": "val"}, classes)
+    write_data_yaml(out / "holdout", {"train": "test", "val": "test", "test": "test"}, classes)
+    if v2_set:
+        write_data_yaml(out / "v2", {"train": "train", "val": "train"}, classes)
+
+    counts = {"holdout": len(holdout_set), "v1_train": len(v1_train),
+              "v1_val": len(v1_val), "v2": len(v2_set)}
+    (out / "split_summary.json").write_text(json.dumps(
+        {"seed": seed, "holdout_share": holdout, "v2_regex": v2_regex,
+         "v2_keyword": v2_keyword, "v1_max": v1_max, "classes": classes, "counts": counts},
+        indent=2))
+    return counts
 
 
 def main() -> None:
@@ -89,12 +136,14 @@ def main() -> None:
     parser.add_argument("--source", required=True)
     parser.add_argument("--out", default="data")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--holdout", type=float, default=0.1)
+    parser.add_argument("--holdout", type=float, default=0.08)
     parser.add_argument("--v2", type=float, default=0.2)
+    parser.add_argument("--v2-regex", default=None)
     parser.add_argument("--v2-keyword", default=None)
+    parser.add_argument("--v1-max", type=int, default=None)
     args = parser.parse_args()
-    counts = split(Path(args.source), Path(args.out), args.seed, args.holdout,
-                   args.v2, args.v2_keyword)
+    counts = split(Path(args.source), Path(args.out), args.seed, args.holdout, args.v2,
+                   args.v2_regex, args.v2_keyword, args.v1_max)
     for name, n in counts.items():
         print(f"{name}: {n} images")
 

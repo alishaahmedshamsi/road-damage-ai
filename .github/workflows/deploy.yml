@@ -106,7 +106,7 @@ jobs:
           for i in $(seq 1 60); do
             BODY=$(curl -s --max-time 10 "$URL/health" || true)
             echo "$BODY"
-            if echo "$BODY" | grep -q "\"model_version\":$VERSION[,}]"; then
+            if echo "$BODY" | grep -Eq "\"model_version\":\"?$VERSION\"?[,}]"; then
               echo "### 🚀 Live: $URL serving model v$VERSION" >> $GITHUB_STEP_SUMMARY
               exit 0
             fi

@@ -1,0 +1,54 @@
+name: Deploy champion model
+
+# Loop C: package the current champion model into the app image and deploy it to
+# Hugging Face Spaces, then smoke-test the live app. Called by "Train, gate and
+# deploy" after a promotion, or run by hand to redeploy.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      HF_SPACE: ${{ vars.HF_SPACE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install tools
+        run: pip install "mlflow>=2.16,<3" databricks-sdk huggingface_hub pandas pillow
+
+      - name: Fetch champion model from the registry
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: python -m src.registry fetch-champion --out app/model
+
+      - name: Deploy to Hugging Face Spaces
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
+        run: |
+          VERSION=$(python -c "import json;print(json.load(open('app/model/model_info.json'))['version'])")
+          python -m src.deploy_space --space "$HF_SPACE" --message "Deploy champion model v$VERSION"
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+
+      - name: Smoke test the live app
+        run: |
+          URL="https://$(echo "$HF_SPACE" | tr '/' '-' | tr '[:upper:]' '[:lower:]').hf.space"
+          echo "Waiting for $URL to serve model v$VERSION ..."
+          for i in $(seq 1 60); do
+            BODY=$(curl -s --max-time 10 "$URL/health" || true)
+            echo "$BODY"
+            if echo "$BODY" | grep -q "\"model_version\":$VERSION[,}]"; then
+              echo "### 🚀 Live: $URL serving model v$VERSION" >> $GITHUB_STEP_SUMMARY
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "App did not come up with the new model in time"; exit 1

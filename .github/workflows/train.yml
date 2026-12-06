@@ -1,0 +1,98 @@
+name: Train, gate and deploy
+
+# Loop B (continuous training) + Loop C (deployment).
+# Starts when:
+#   - the live app detects drift (repository_dispatch "drift-detected")  -> retrain
+#   - someone runs it by hand (initial model, or retrain)
+on:
+  repository_dispatch:
+    types: [drift-detected]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "initial = train on Japan roads, retrain = Japan + India roads"
+        type: choice
+        options: [initial, retrain]
+        default: initial
+      epochs:
+        description: "Training epochs per model"
+        default: "25"
+      models:
+        description: "Architectures to compare"
+        default: "yolov8n,yolov8s"
+
+concurrency:
+  group: training
+  cancel-in-progress: false
+
+env:
+  MODE: ${{ github.event.inputs.mode || 'retrain' }}
+  EPOCHS: ${{ github.event.inputs.epochs || '15' }}
+  MODELS: ${{ github.event.inputs.models || 'yolov8n' }}
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs:
+      promote: ${{ steps.gate.outputs.promote }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Why are we training?
+        run: |
+          echo "Trigger: ${{ github.event_name }}  mode=$MODE  epochs=$EPOCHS  models=$MODELS"
+          echo "Drift reason: ${{ github.event.client_payload.reason || 'n/a' }}"
+          echo "### Trigger: \`${{ github.event_name }}\` · mode \`$MODE\`" >> $GITHUB_STEP_SUMMARY
+          echo "${{ github.event.client_payload.reason || '' }}" >> $GITHUB_STEP_SUMMARY
+
+      - name: Install tools
+        run: pip install "kaggle>=1.8" "mlflow>=2.16,<3" databricks-sdk pandas pillow -r requirements.txt
+
+      - name: Unit tests (pipeline code is tested before it runs)
+        run: pip install pytest && pytest -q
+
+      - name: Build Kaggle training job
+        run: python -m src.kaggle_job build --mode "$MODE" --epochs "$EPOCHS" --models "$MODELS"
+
+      - name: Start training on Kaggle GPU
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: kaggle kernels push -p build/kernel
+
+      - name: Wait for training
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: sleep 60 && python -m src.kaggle_job wait --timeout-min 170
+
+      - name: Download model and metrics
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          kaggle kernels output "$(python -m src.kaggle_job id)" -p build/kaggle
+          mkdir -p build/output && cp -r build/kaggle/output/* build/output/
+          cat build/output/metrics.json
+
+      - name: Register in MLflow and run the gate
+        id: gate
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: python -m src.registry register --output build/output --mode "$MODE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: training-results
+          path: |
+            build/output/metrics.json
+            build/decision.json
+
+  deploy:
+    needs: train
+    if: needs.train.outputs.promote == 'true'
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit

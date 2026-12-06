@@ -54,7 +54,7 @@ print(f"Japan images (v1 pool): {japan}, India images (v2 pool): {india}")
 # %% 4. Split into holdout / v1 / v2
 from src.split_data import split
 
-OUT = Path("/kaggle/working/road-damage-data")
+OUT = Path("/tmp/road-damage-data")  
 subprocess.run(["rm", "-rf", str(OUT)], check=True)
 counts = split(SOURCE, OUT, seed=42, holdout=0.08, v2_regex=V2_REGEX, v1_max=4000, v2_max=1500)
 print(counts)
@@ -88,9 +88,22 @@ for f in OUT.glob("*.dvc"):
 for f in OUT.glob(".gitignore"):
     f.unlink()
 
-# %% 7. Summary
+# %% 7. Package: one zip per set
+# Kaggle cannot turn thousands of loose output files into a dataset, so each set
+# becomes one zip. The fingerprints above were taken on the unzipped folders.
 import json
+import shutil
 
+PKG = Path("/kaggle/working/road-damage-data")
+subprocess.run(["rm", "-rf", str(PKG)], check=True)
+PKG.mkdir()
+for name in ("v1", "v2", "holdout"):
+    shutil.make_archive(str(PKG / name), "zip", root_dir=OUT, base_dir=name)
+    print(f"{name}.zip: {(PKG / f'{name}.zip').stat().st_size / 1e6:.0f} MB")
+shutil.copytree(OUT / "reports", PKG / "reports")
+shutil.copy2(OUT / "split_summary.json", PKG / "split_summary.json")
+
+# %% 8. Summary
 print(json.dumps(json.loads((OUT / "split_summary.json").read_text()), indent=2))
 print("\nNext: Output panel -> New Dataset -> 'road-damage-data' (Private).")
 print("Then commit the files in /kaggle/working/dvc_fingerprints to the repo under data/.")

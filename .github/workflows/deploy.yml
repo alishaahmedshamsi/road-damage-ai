@@ -65,7 +65,6 @@ jobs:
           az containerapp secret set -n "$AZURE_APP" -g "$AZURE_RG" \
             --secrets gh-dispatch="$GH_DISPATCH_TOKEN" -o none
           az containerapp update -n "$AZURE_APP" -g "$AZURE_RG" --image "$IMAGE" \
-            --revision-suffix "model-v$VERSION-${GITHUB_RUN_ID}" \
             --set-env-vars GH_DISPATCH_TOKEN=secretref:gh-dispatch GITHUB_REPO=${{ github.repository }} \
             -o none
           FQDN=$(az containerapp show -n "$AZURE_APP" -g "$AZURE_RG" \

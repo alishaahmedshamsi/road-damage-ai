@@ -1,0 +1,50 @@
+name: Demo photos (download)
+
+# Picks 20 road photos for a live demo: 10 Japan + 10 India, taken from the holdout set
+# (never used for training), choosing photos that have the most labelled damage.
+# Download them from the run page under "Artifacts".
+on:
+  workflow_dispatch:
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install "kaggle>=1.8" six
+      - name: Download the versioned dataset
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          kaggle datasets download alishashamsi/road-damage-data -p build --unzip
+          find build -name "*.zip" -exec unzip -q -o {} -d build \; || true
+      - name: Pick 10 Japan and 10 India photos with visible damage
+        shell: python
+        run: |
+          import shutil
+          from pathlib import Path
+
+          root = Path("build")
+          out = Path("demo-photos")
+          out.mkdir()
+          imgs = [p for p in root.rglob("*") if p.suffix.lower() in {".jpg", ".jpeg", ".png"}
+                  and "holdout" in str(p).lower()]
+          print(len(imgs), "holdout images")
+
+          def damage_count(img):
+              lbl = Path(str(img).replace("/images/", "/labels/")).with_suffix(".txt")
+              return len(lbl.read_text().split("\n")) if lbl.exists() and lbl.read_text().strip() else 0
+
+          for prefix in ["Japan_", "India_"]:
+              group = [p for p in imgs if p.name.startswith(prefix)]
+              group.sort(key=lambda p: (-damage_count(p), p.name))
+              for i, p in enumerate(group[:10], 1):
+                  dest = out / f"{prefix.lower()}{i:02d}{p.suffix.lower()}"
+                  shutil.copy2(p, dest)
+                  print(dest.name, "<-", p.name, "damage boxes:", damage_count(p))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-photos
+          path: demo-photos

@@ -130,7 +130,7 @@ pytest -v
 | Member | Ownership |
 |---|---|
 | Alisha Ahmed Shamsi | Integration, severity logic, demo |
-| TBD | Data pipeline, validation, DVC |
-| TBD | Training, MLflow, model registry |
-| TBD | FastAPI, Streamlit, Docker, CI/CD |
-| TBD | Monitoring, drift detection, retraining loop |
+| Hania Syed | Data pipeline, validation, DVC |
+| Anas Raza | Training, MLflow, model registry |
+| Hassam Ahmed | FastAPI, Streamlit, Docker, CI/CD |
+| Hadi | Monitoring, drift detection, retraining loop |
